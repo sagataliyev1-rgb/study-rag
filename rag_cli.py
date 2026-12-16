@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
-from sklearn.feature_extraction.text import TfidfVectorizer
+from sentence_transformers import SentenceTransformer
 from sklearn.metrics.pairwise import cosine_similarity
+
+MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
 
 
 def load_questions(file_path: str) -> list[str]:
@@ -18,22 +20,21 @@ def load_notes(file_path: str) -> dict[str, str]:
     return {str(k): str(v).strip() for k, v in data.items() if str(v).strip()}
 
 
-def build_index(questions: list[str]):
-    vectorizer = TfidfVectorizer(ngram_range=(1, 2))
-    matrix = vectorizer.fit_transform(questions)
-    return vectorizer, matrix
+def build_index(questions: list[str], model: SentenceTransformer):
+    embeddings = model.encode(questions, convert_to_numpy=True, show_progress_bar=False)
+    return embeddings
 
 
 def search_questions(
     query: str,
     questions: list[str],
-    vectorizer,
-    matrix,
+    model: SentenceTransformer,
+    embeddings,
     top_k: int = 3,
-    min_score: float = 0.05,
+    min_score: float = 0.25,
 ):
-    query_vec = vectorizer.transform([query])
-    scores = cosine_similarity(query_vec, matrix).flatten()
+    query_vec = model.encode([query], convert_to_numpy=True, show_progress_bar=False)
+    scores = cosine_similarity(query_vec, embeddings).flatten()
     top_indices = scores.argsort()[::-1][:top_k]
 
     results = []
@@ -47,19 +48,25 @@ def search_questions(
 def main():
     questions = load_questions("data/questions_block1.txt")
     notes = load_notes("data/notes_block1.json")
-    vectorizer, matrix = build_index(questions)
+
+    print(f"Загрузка модели эмбеддингов ({MODEL_NAME})...")
+    model = SentenceTransformer(MODEL_NAME)
+    embeddings = build_index(questions, model)
 
     print(
-        f"Загружено вопросов: {len(questions)}, конспектов: {len(notes)}. "
+        f"Готово! Загружено вопросов: {len(questions)}, конспектов: {len(notes)}. "
         "Введите запрос (или 'exit' для выхода):\n"
     )
     while True:
         query = input("Вопрос / тема > ").strip()
         if not query or query.lower() == "exit":
             break
-        results = search_questions(query, questions, vectorizer, matrix, top_k=3)
+        results = search_questions(query, questions, model, embeddings, top_k=3)
         if not results:
-            print("\nПодходящих вопросов с заметным совпадением не найдено. Попробуй другие ключевые слова.\n")
+            print(
+                "\nПодходящих вопросов с заметным семантическим совпадением не найдено. "
+                "Попробуй переформулировать запрос.\n"
+            )
             continue
 
         print("\nНаиболее близкие вопросы:")
